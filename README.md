@@ -1,7 +1,7 @@
 # 🌐 IP Tools Telegram Bot
 
-[![Docker Image](https://img.shields.io/badge/ghcr.io-ip--tools--telegram--bot-blue?logo=docker)](https://github.com/shuijiao1/IP-Tools-Telegram-Bot/pkgs/container/ip-tools-telegram-bot)
-[![Build](https://github.com/shuijiao1/IP-Tools-Telegram-Bot/actions/workflows/docker-ghcr.yml/badge.svg)](https://github.com/shuijiao1/IP-Tools-Telegram-Bot/actions/workflows/docker-ghcr.yml)
+[![Docker Image](https://img.shields.io/badge/ghcr.io-ip--tools--telegram--bot-blue?logo=docker)](https://github.com/shui1iao/IP-Tools-Telegram-Bot/pkgs/container/ip-tools-telegram-bot)
+[![Build](https://github.com/shui1iao/IP-Tools-Telegram-Bot/actions/workflows/docker-ghcr.yml/badge.svg)](https://github.com/shui1iao/IP-Tools-Telegram-Bot/actions/workflows/docker-ghcr.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 **中文** | [English](README.en.md)
@@ -37,7 +37,7 @@
 ### 方式一：一键脚本（推荐）
 
 ```bash
-bash <(curl -Ls https://github.com/shuijiao1/IP-Tools-Telegram-Bot/releases/latest/download/deploy.sh)
+bash <(curl -Ls https://github.com/shui1iao/IP-Tools-Telegram-Bot/releases/latest/download/deploy.sh)
 ```
 
 ### 方式二：Docker Compose（手动，无需 git clone）
@@ -46,8 +46,8 @@ bash <(curl -Ls https://github.com/shuijiao1/IP-Tools-Telegram-Bot/releases/late
 mkdir -p ip-tools-telegram-bot/data ip-tools-telegram-bot/tmp
 cd ip-tools-telegram-bot
 
-curl -Lo docker-compose.yml https://github.com/shuijiao1/IP-Tools-Telegram-Bot/releases/latest/download/docker-compose.yml
-curl -Lo .env.example https://github.com/shuijiao1/IP-Tools-Telegram-Bot/releases/latest/download/default.env.example
+curl -Lo docker-compose.yml https://github.com/shui1iao/IP-Tools-Telegram-Bot/releases/latest/download/docker-compose.yml
+curl -Lo .env.example https://github.com/shui1iao/IP-Tools-Telegram-Bot/releases/latest/download/default.env.example
 cp .env.example .env
 nano .env
 ```
@@ -73,7 +73,7 @@ docker compose logs -f
 ```bash
 mkdir -p ip-tools-telegram-bot/data ip-tools-telegram-bot/tmp
 cd ip-tools-telegram-bot
-curl -Lo .env https://github.com/shuijiao1/IP-Tools-Telegram-Bot/releases/latest/download/default.env.example
+curl -Lo .env https://github.com/shui1iao/IP-Tools-Telegram-Bot/releases/latest/download/default.env.example
 nano .env
 
 docker run -d \
@@ -84,7 +84,7 @@ docker run -d \
   --security-opt seccomp=unconfined \
   -v "$PWD/data:/app/data" \
   -v "$PWD/tmp:/tmp/ip-tools-telegram-bot" \
-  ghcr.io/shuijiao1/ip-tools-telegram-bot:latest
+  ghcr.io/shui1iao/ip-tools-telegram-bot:latest
 ```
 
 ---
@@ -189,7 +189,7 @@ docker compose up -d
 ## 🧩 源码运行（开发用）
 
 ```bash
-git clone https://github.com/shuijiao1/IP-Tools-Telegram-Bot.git
+git clone https://github.com/shui1iao/IP-Tools-Telegram-Bot.git
 cd IP-Tools-Telegram-Bot
 npm install --omit=dev
 npx playwright install chromium --with-deps

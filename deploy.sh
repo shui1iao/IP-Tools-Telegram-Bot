@@ -3,7 +3,7 @@ set -euo pipefail
 
 APP_NAME="IP Tools Telegram Bot"
 APP_SLUG="ip-tools-telegram-bot"
-IMAGE="ghcr.io/shuijiao1/ip-tools-telegram-bot:latest"
+IMAGE="ghcr.io/shui1iao/ip-tools-telegram-bot:latest"
 DEFAULT_DIR="/opt/ip-tools-telegram-bot"
 TMP_DIR_DEFAULT="/tmp/ip-tools-telegram-bot"
 
@@ -28,8 +28,8 @@ need_root() {
 header() {
   echo -e "${C_CYAN}============================================${C_RESET}"
   echo -e "${C_CYAN} ${APP_NAME}${C_RESET}"
-  echo -e "${C_CYAN} 仓库: https://github.com/shuijiao1/IP-Tools-Telegram-Bot${C_RESET}"
-  echo -e "${C_CYAN} 作者: shuijiao1${C_RESET}"
+  echo -e "${C_CYAN} 仓库: https://github.com/shui1iao/IP-Tools-Telegram-Bot${C_RESET}"
+  echo -e "${C_CYAN} 作者: shui1iao${C_RESET}"
   echo -e "${C_CYAN}============================================${C_RESET}"
   if [ -d "${INSTALL_DIR:-$DEFAULT_DIR}" ]; then
     echo -e "安装状态: ${C_GREEN}已安装${C_RESET}"
