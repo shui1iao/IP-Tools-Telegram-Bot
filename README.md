@@ -206,6 +206,14 @@ npm run check
 
 ---
 
+## 🧯 BGP 图片故障排查
+
+bgp.tools 可能按来源 IP 返回登录页而不是 SVG。v0.1.8 起会识别这种响应并提示稍后重试，不再把 HTML 交给图片转换器。
+
+如果服务器的 IPv4 出口受限、但主机 IPv6 可以正常访问 bgp.tools，Linux Docker Compose 用户可在服务下按需增加 `network_mode: host`，然后执行 `docker compose up -d` 重建容器。该设置会让容器共享主机网络命名空间，因此不作为默认配置发布；启用前请确认符合你的主机网络隔离要求。
+
+---
+
 ## 🔐 隐私说明
 
 - 仓库不包含任何 Bot Token、用户 ID、聊天 ID 或个人配置。

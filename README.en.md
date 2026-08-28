@@ -169,6 +169,12 @@ Check syntax:
 npm run check
 ```
 
+## BGP image troubleshooting
+
+bgp.tools may return a login page instead of SVG based on the source IP. Starting with v0.1.8, the bot rejects that response and asks the user to retry instead of passing HTML to an image renderer.
+
+If the server's IPv4 egress is restricted while host IPv6 can reach bgp.tools, Linux Docker Compose users may add `network_mode: host` to the service and recreate it with `docker compose up -d`. This shares the host network namespace, so it is documented as an opt-in workaround rather than shipped as the default.
+
 ## License
 
 MIT
