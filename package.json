@@ -1,6 +1,6 @@
 {
   "name": "ip-tools-telegram-bot",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Telegram IP 查询图片机器人：IPPure + BGP 路由图",
   "type": "module",
   "main": "bot.js",

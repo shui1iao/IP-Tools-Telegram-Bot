@@ -89,13 +89,40 @@ function safeTarget(target) {
     .replace(/^_+|_+$/g, '') || 'target';
 }
 
+function isPrivateOrReservedIpv4(ip) {
+  const parts = String(ip || '').split('.').map((n) => Number(n));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b, c] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // link-local & cloud metadata 169.254.0.0/16
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
+  if (a === 192 && b === 168) return true; // RFC1918
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true; // benchmark
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  if (a >= 224) return true; // multicast & reserved
+  return false;
+}
+
+function assertPublicIpv4(ip) {
+  if (!isIpv4(ip) || isPrivateOrReservedIpv4(ip)) {
+    throw new Error('不允许查询内网、回环或保留 IP 地址。');
+  }
+  return ip;
+}
+
 async function resolveToIpv4(target) {
-  if (isIpv4(target)) return target.match(IPV4_RE)[1];
+  if (isIpv4(target)) return assertPublicIpv4(target.match(IPV4_RE)[1]);
   const host = cleanTarget(target);
   if (!host) throw new Error('没有识别到 IP 或域名。');
+  if (host.toLowerCase() === 'localhost' || host.toLowerCase().endsWith('.local') || host.toLowerCase().endsWith('.internal')) {
+    throw new Error('不允许查询本地或内网域名。');
+  }
   const res = await lookup(host, { family: 4 });
   if (!res?.address || !isIpv4(res.address)) throw new Error('域名没有解析到 IPv4。');
-  return res.address;
+  return assertPublicIpv4(res.address);
 }
 
 function extractTargetFromText(text) {
@@ -120,8 +147,10 @@ function getReplyText(ctx) {
 }
 
 async function getIpInfo(query) {
-  const target = String(query || '').trim();
-  if (!target) throw new Error('请提供有效的 IP 地址或域名。');
+  const rawTarget = String(query || '').trim();
+  if (!rawTarget) throw new Error('请提供有效的 IP 地址或域名。');
+  const target = await resolveToIpv4(rawTarget);
+  // Note: ip-api.com free tier is HTTP-only; target is validated public IPv4 only.
   const apiUrl = `http://ip-api.com/json/${encodeURIComponent(target)}?lang=zh-CN&fields=status,message,country,regionName,city,isp,org,as,query,timezone,proxy,hosting`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
@@ -240,30 +269,41 @@ function parseBgpOutput(stdout, target, outdir) {
 }
 
 async function generateBGP(ip) {
+  assertPublicIpv4(ip);
   const outdir = path.join(BGP_ROOT, `bgp-${Date.now()}-${Math.random().toString(16).slice(2)}`);
   await mkdir(outdir, { recursive: true });
-  const res = await run('python3', [BGP_SCRIPT, '--outdir', outdir, ip], { timeoutMs: 90000 });
-  if (res.code !== 0) {
-    const output = `${res.stdout}\n${res.stderr}`;
-    if (isBgpTemporaryNoPath(output)) throw new Error(bgpRetryMessage());
-    throw new Error(output.trim().split('\n').slice(-8).join('\n') || `BGP failed: ${res.code}`);
+  try {
+    const res = await run('python3', [BGP_SCRIPT, '--outdir', outdir, ip], { timeoutMs: 90000 });
+    if (res.code !== 0) {
+      const output = `${res.stdout}\n${res.stderr}`;
+      if (isBgpTemporaryNoPath(output)) throw new Error(bgpRetryMessage());
+      throw new Error(output.trim().split('\n').slice(-8).join('\n') || `BGP failed: ${res.code}`);
+    }
+    const png = parseBgpOutput(res.stdout, ip, outdir);
+    if (!(await existsNonEmpty(png))) throw new Error('BGP 图片生成后未找到文件');
+    return png;
+  } catch (err) {
+    await rm(outdir, { recursive: true, force: true }).catch(() => {});
+    throw err;
   }
-  const png = parseBgpOutput(res.stdout, ip, outdir);
-  if (!(await existsNonEmpty(png))) throw new Error('BGP 图片生成后未找到文件');
-  return png;
 }
 
 async function generateIPPure(ip) {
-  if (!isIpv4(ip)) throw new Error('IPPure 只支持 IPv4。');
+  assertPublicIpv4(ip);
   const outdir = path.join(TMP_ROOT, `ippure-${Date.now()}-${Math.random().toString(16).slice(2)}`);
   await mkdir(outdir, { recursive: true });
-  const res = await run('node', [IPPURE_SCRIPT, '--ip', ip, '--outdir', outdir], { timeoutMs: 90000 });
-  if (res.code !== 0) {
-    throw new Error((res.stdout + '\n' + res.stderr).trim().split('\n').slice(-8).join('\n') || `IPPure failed: ${res.code}`);
+  try {
+    const res = await run('node', [IPPURE_SCRIPT, '--ip', ip, '--outdir', outdir], { timeoutMs: 90000 });
+    if (res.code !== 0) {
+      throw new Error((res.stdout + '\n' + res.stderr).trim().split('\n').slice(-8).join('\n') || `IPPure failed: ${res.code}`);
+    }
+    const png = res.stdout.trim().split('\n').pop()?.trim();
+    if (!png || !(await existsNonEmpty(png))) throw new Error('IPPure 图片生成后未找到文件');
+    return png;
+  } catch (err) {
+    await rm(outdir, { recursive: true, force: true }).catch(() => {});
+    throw err;
   }
-  const png = res.stdout.trim().split('\n').pop()?.trim();
-  if (!png || !(await existsNonEmpty(png))) throw new Error('IPPure 图片生成后未找到文件');
-  return png;
 }
 
 async function sendPng(ctx, filePath) {
@@ -333,18 +373,18 @@ bot.on('text', async (ctx) => {
 
 async function handleImageChoice(ctx, type, ip) {
   if (!await guard(ctx)) return;
-  if (!isIpv4(ip)) {
-    await ctx.answerCbQuery('无效 IPv4');
+  if (!isIpv4(ip) || isPrivateOrReservedIpv4(ip)) {
+    await ctx.answerCbQuery('仅允许查询公网 IPv4');
     return;
   }
   await ctx.answerCbQuery('开始生成…');
   let feedback;
+  let png;
   try {
     feedback = await ctx.reply(`正在生成 ${type === 'bgp' ? 'BGP' : 'IPPure'} 图…`);
-    const png = type === 'bgp' ? await generateBGP(ip) : await generateIPPure(ip);
+    png = type === 'bgp' ? await generateBGP(ip) : await generateIPPure(ip);
     await sendPng(ctx, png);
     await ctx.deleteMessage(feedback.message_id).catch(() => {});
-    if (type === 'ippure') await rm(path.dirname(png), { recursive: true, force: true }).catch(() => {});
   } catch (err) {
     const msg = `失败：${String(err?.message || err).slice(0, 900)}`;
     if (feedback?.message_id) {
@@ -352,6 +392,8 @@ async function handleImageChoice(ctx, type, ip) {
     } else {
       await ctx.reply(msg);
     }
+  } finally {
+    if (png) await rm(path.dirname(png), { recursive: true, force: true }).catch(() => {});
   }
 }
 
