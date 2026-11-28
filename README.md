@@ -1,5 +1,6 @@
 # 🌐 IP Tools Telegram Bot
 
+[![Release](https://img.shields.io/github/v/release/shui1iao/IP-Tools-Telegram-Bot?color=2563eb)](https://github.com/shui1iao/IP-Tools-Telegram-Bot/releases/latest)
 [![Docker Image](https://img.shields.io/badge/ghcr.io-ip--tools--telegram--bot-blue?logo=docker)](https://github.com/shui1iao/IP-Tools-Telegram-Bot/pkgs/container/ip-tools-telegram-bot)
 [![Build](https://github.com/shui1iao/IP-Tools-Telegram-Bot/actions/workflows/docker-ghcr.yml/badge.svg)](https://github.com/shui1iao/IP-Tools-Telegram-Bot/actions/workflows/docker-ghcr.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
