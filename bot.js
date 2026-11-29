@@ -1,4 +1,5 @@
 import { Markup, Telegraf } from 'telegraf';
+import sharp from 'sharp';
 import { spawn } from 'node:child_process';
 import { lookup } from 'node:dns/promises';
 import { mkdir, rm, stat } from 'node:fs/promises';
@@ -306,8 +307,66 @@ async function generateIPPure(ip) {
   }
 }
 
+const TG_PHOTO_MAX_DIM_SUM = 10000;
+const TG_PHOTO_SAFE_DIM_SUM = 9600;
+const TG_PHOTO_MAX_RATIO = 20;
+const TG_PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+
+async function prepareTelegramPhoto(filePath) {
+  try {
+    const info = await stat(filePath);
+    const meta = await sharp(filePath).metadata();
+    const w = meta.width || 0;
+    const h = meta.height || 0;
+    if (w <= 0 || h <= 0) return { sendPath: filePath, tempPath: null, useDocument: false };
+    const ratio = Math.max(w, h) / Math.max(1, Math.min(w, h));
+    if (ratio > TG_PHOTO_MAX_RATIO) return { sendPath: filePath, tempPath: null, useDocument: true };
+    if (w + h <= TG_PHOTO_MAX_DIM_SUM && info.size <= TG_PHOTO_MAX_BYTES) {
+      return { sendPath: filePath, tempPath: null, useDocument: false };
+    }
+    const scale = Math.min(1, TG_PHOTO_SAFE_DIM_SUM / (w + h));
+    const targetW = Math.max(1, Math.floor(w * scale));
+    const targetH = Math.max(1, Math.floor(h * scale));
+    const base = path.join(path.dirname(filePath), `tg-safe-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    const tmpPng = `${base}.png`;
+    await sharp(filePath)
+      .resize({ width: targetW, height: targetH, fit: 'inside' })
+      .png({ compressionLevel: 6, adaptiveFiltering: true })
+      .toFile(tmpPng);
+    const pngStat = await stat(tmpPng);
+    if (pngStat.size <= TG_PHOTO_MAX_BYTES) return { sendPath: tmpPng, tempPath: tmpPng, useDocument: false };
+    const tmpJpg = `${base}.jpg`;
+    await sharp(tmpPng).flatten({ background: '#ffffff' }).jpeg({ quality: 92 }).toFile(tmpJpg);
+    await rm(tmpPng, { force: true }).catch(() => {});
+    const jpgStat = await stat(tmpJpg);
+    if (jpgStat.size <= TG_PHOTO_MAX_BYTES) return { sendPath: tmpJpg, tempPath: tmpJpg, useDocument: false };
+    await rm(tmpJpg, { force: true }).catch(() => {});
+    return { sendPath: filePath, tempPath: null, useDocument: true };
+  } catch {
+    return { sendPath: filePath, tempPath: null, useDocument: false };
+  }
+}
+
 async function sendPng(ctx, filePath) {
-  await ctx.replyWithPhoto({ source: fs.createReadStream(filePath) });
+  const { sendPath, tempPath, useDocument } = await prepareTelegramPhoto(filePath);
+  try {
+    if (useDocument) {
+      await ctx.replyWithDocument({ source: fs.createReadStream(filePath), filename: path.basename(filePath) });
+      return;
+    }
+    try {
+      await ctx.replyWithPhoto({ source: fs.createReadStream(sendPath) });
+    } catch (err) {
+      const msg = String(err?.message || err).toLowerCase();
+      if (msg.includes('photo_invalid_dimensions') || msg.includes('image_process_failed')) {
+        await ctx.replyWithDocument({ source: fs.createReadStream(filePath), filename: path.basename(filePath) });
+        return;
+      }
+      throw err;
+    }
+  } finally {
+    if (tempPath) await rm(tempPath, { force: true }).catch(() => {});
+  }
 }
 
 function mentionedBot(ctx, text) {

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.10] - 2026-11-29
+
+- 修复超长 BGP 图触发 Telegram `Photo_invalid_dimensions`：`bgp_fetch.py` 与 `svg_to_png.js` 在渲染前按 SVG 尺寸/viewBox 自动限制 `宽 + 高 ≤ 9600`，并移除 `svg_to_png.js` 的 1800px 高度硬裁剪避免纵图模糊。
+- `bot.js` 发图统一增加尺寸与体积检查：超 `宽 + 高 > 10000` 或 `> 10MB` 自动临时等比缩放发送；极端细长图（宽高比 `> 20:1`）或 Telegram 仍拒收时自动降级 `replyWithDocument` 原图发送。
+- `download_ippure.js` 补齐 `https://ipv6.icanhazip.com/` 拦截（防无 IPv6 出口宿主机卡住）及 `try/finally` 确保异常退出关闭 Chromium。
+
 ## [0.1.8] - 2026-08-28
 
 - 修复 bgp.tools 返回登录页或其他 HTML 时被误当成 SVG 转换并回显堆栈的问题。

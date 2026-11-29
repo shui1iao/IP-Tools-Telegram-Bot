@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse, gzip, ipaddress, re, sys, time, socket, zlib
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
@@ -7,7 +8,7 @@ from html.parser import HTMLParser
 
 OUTDIR = Path('/app/data/bgp')
 HEADERS = {
-    'User-Agent': 'IP-Tools-Telegram-Bot/0.1.8 (+https://github.com/shui1iao/IP-Tools-Telegram-Bot)',
+    'User-Agent': 'IP-Tools-Telegram-Bot/0.1.10 (+https://github.com/shui1iao/IP-Tools-Telegram-Bot)',
     'Accept': 'image/svg+xml,text/html;q=0.8,*/*;q=0.5',
     'Accept-Encoding': 'gzip, deflate',
     'Referer': 'https://bgp.tools/',
@@ -140,12 +141,48 @@ def svg_document(data: bytes, content_type=''):
     return b'<svg' in head and ('svg' in ctype or head.startswith((b'<?xml', b'<svg', b'<!doctype svg')))
 
 
+TELEGRAM_SAFE_DIM_SUM = 9600
+TELEGRAM_MAX_ASPECT_RATIO = 20.0
+
+
+def _parse_svg_length(value):
+    if not value:
+        return None
+    m = re.match(r'^\s*([0-9]+(?:\.[0-9]+)?)', str(value))
+    if not m:
+        return None
+    val = float(m.group(1))
+    return val if val > 0 else None
+
+
+def svg_target_width(svg_path: Path, default_width: int = 2400, max_dim_sum: int = TELEGRAM_SAFE_DIM_SUM) -> int:
+    try:
+        root = ET.fromstring(svg_path.read_bytes())
+        w = h = None
+        vb = root.attrib.get('viewBox')
+        if vb:
+            parts = [float(x) for x in re.split(r'[\s,]+', vb.strip()) if x]
+            if len(parts) == 4 and parts[2] > 0 and parts[3] > 0:
+                w, h = parts[2], parts[3]
+        if not (w and h):
+            w = _parse_svg_length(root.attrib.get('width'))
+            h = _parse_svg_length(root.attrib.get('height'))
+        if w and h:
+            ratio = h / w
+            if default_width * (1.0 + ratio) > max_dim_sum:
+                return max(200, int(max_dim_sum / (1.0 + ratio)))
+    except Exception:
+        pass
+    return default_width
+
+
 def svg_to_png(svg_path: Path, png_path: Path):
     # Try every available renderer. A single sharp/cairosvg failure must not
     # prevent the bundled librsvg fallback from producing the BGP image.
     import subprocess, shutil
 
     errors = []
+    target_width = svg_target_width(svg_path)
 
     def valid_output():
         return png_path.is_file() and png_path.stat().st_size > 0
@@ -159,7 +196,7 @@ def svg_to_png(svg_path: Path, png_path: Path):
     try:
         import cairosvg
         reset_output()
-        cairosvg.svg2png(url=str(svg_path), write_to=str(png_path), output_width=2400)
+        cairosvg.svg2png(url=str(svg_path), write_to=str(png_path), output_width=target_width)
         if valid_output():
             return
         raise RuntimeError('converter produced an empty PNG')
@@ -170,7 +207,7 @@ def svg_to_png(svg_path: Path, png_path: Path):
     node_converter = Path(__file__).with_name('svg_to_png.js')
     if node_converter.exists() and shutil.which('node'):
         try:
-            subprocess.check_call(['node', str(node_converter), str(svg_path), str(png_path)])
+            subprocess.check_call(['node', str(node_converter), str(svg_path), str(png_path), str(target_width)])
             if valid_output():
                 return
             raise RuntimeError('converter produced an empty PNG')
@@ -180,7 +217,7 @@ def svg_to_png(svg_path: Path, png_path: Path):
 
     if shutil.which('rsvg-convert'):
         try:
-            subprocess.check_call(['rsvg-convert', '-w', '2400', '-f', 'png',
+            subprocess.check_call(['rsvg-convert', '-w', str(target_width), '-f', 'png',
                                    '-o', str(png_path), str(svg_path)])
             if valid_output():
                 return
@@ -192,7 +229,7 @@ def svg_to_png(svg_path: Path, png_path: Path):
     if shutil.which('magick'):
         try:
             subprocess.check_call(['magick', '-density', '300', str(svg_path),
-                                   '-resize', '2400x1800>', str(png_path)])
+                                   '-resize', f'{target_width}x>', str(png_path)])
             if valid_output():
                 return
             raise RuntimeError('converter produced an empty PNG')

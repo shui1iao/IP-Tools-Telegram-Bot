@@ -69,6 +69,14 @@ class BgpFetchTests(unittest.TestCase):
 
             self.assertEqual(png.read_bytes(), b'\x89PNG\r\n\x1a\nrendered')
 
+    def test_tall_svg_reduces_target_width_below_telegram_limit(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            svg = Path(tmpdir) / 'tall.svg'
+            svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="256pt" height="824pt" viewBox="0 0 256 824"/>')
+            width = bgp_fetch.svg_target_width(svg)
+            self.assertLess(width, 2400)
+            self.assertLessEqual(width + width * (824 / 256), bgp_fetch.TELEGRAM_SAFE_DIM_SUM + 2)
+
 
 if __name__ == '__main__':
     unittest.main()
