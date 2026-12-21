@@ -255,15 +255,6 @@ async function existsNonEmpty(file) {
   }
 }
 
-function isBgpTemporaryNoPath(output) {
-  return /^(PLACEHOLDER|NONE)$/m.test(String(output || ''))
-    || /temporarily returned no path image|prefix not visible in DFZ|no usable BGP path image found|no path data/i.test(String(output || ''));
-}
-
-function bgpRetryMessage() {
-  return 'BGP 图暂时没取到，应该是 bgp.tools 偶发抽风，请再试一次。';
-}
-
 function parseBgpOutput(stdout, target, outdir) {
   const latest = stdout.match(/^LATEST=(.+)$/m)?.[1]?.trim();
   return latest || path.join(outdir, `latest-${safeTarget(target)}.png`);
@@ -276,9 +267,10 @@ async function generateBGP(ip) {
   try {
     const res = await run('python3', [BGP_SCRIPT, '--outdir', outdir, ip], { timeoutMs: 90000 });
     if (res.code !== 0) {
-      const output = `${res.stdout}\n${res.stderr}`;
-      if (isBgpTemporaryNoPath(output)) throw new Error(bgpRetryMessage());
-      throw new Error(output.trim().split('\n').slice(-8).join('\n') || `BGP failed: ${res.code}`);
+      const reason = res.stdout.match(/^REASON=(.+)$/m)?.[1]?.trim();
+      if (reason) throw new Error(reason);
+      if (res.code === null) throw new Error('BGP 取图超时或进程被中断，请稍后重试。');
+      throw new Error(`BGP 取图程序异常退出（代码 ${res.code}）。`);
     }
     const png = parseBgpOutput(res.stdout, ip, outdir);
     if (!(await existsNonEmpty(png))) throw new Error('BGP 图片生成后未找到文件');

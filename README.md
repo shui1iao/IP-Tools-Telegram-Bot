@@ -209,7 +209,9 @@ npm run check
 
 ## 🧯 BGP 图片故障排查
 
-bgp.tools 可能按来源 IP 返回登录页而不是 SVG。v0.1.8 起会识别这种响应并提示稍后重试，不再把 HTML 交给图片转换器。
+从 v0.1.11 起，选择 BGP 图时，机器人先把目标公网 IPv4 提交给 RIPEstat 的 Network Info 接口查询路由前缀，再向 bgp.tools 请求路径图。主查询失败或路径图缺失时，会用目标 IPv4 在 bgp.tools 搜索备用前缀，不再猜测 `/24` 或 `/23`。
+
+超时或部分临时服务错误会自动重试一次。遇到限流、暂无可见路径或返回登录页而非 SVG 时，机器人会说明原因。所有路径图仍由 bgp.tools 提供。
 
 如果服务器的 IPv4 出口受限、但主机 IPv6 可以正常访问 bgp.tools，Linux Docker Compose 用户可在服务下按需增加 `network_mode: host`，然后执行 `docker compose up -d` 重建容器。该设置会让容器共享主机网络命名空间，因此不作为默认配置发布；启用前请确认符合你的主机网络隔离要求。
 
@@ -220,7 +222,7 @@ bgp.tools 可能按来源 IP 返回登录页而不是 SVG。v0.1.8 起会识别�
 - 仓库不包含任何 Bot Token、用户 ID、聊天 ID 或个人配置。
 - `.env` 已加入 `.gitignore`，不要提交真实配置。
 - 默认白名单模式，未配置允许用户时会拒绝启动。
-- 查询 IP / 域名会访问第三方服务：IPPure、bgp.tools。
+- 查询 IP / 域名会访问第三方服务：IPPure、RIPEstat、bgp.tools。
 - IPPure 临时图片发送后会自动清理；BGP 图片默认缓存到 `DATA_DIR`。
 
 ## License

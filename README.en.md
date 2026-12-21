@@ -171,7 +171,9 @@ npm run check
 
 ## BGP image troubleshooting
 
-bgp.tools may return a login page instead of SVG based on the source IP. Starting with v0.1.8, the bot rejects that response and asks the user to retry instead of passing HTML to an image renderer.
+As of v0.1.11, selecting a BGP graph sends the target public IPv4 address to RIPEstat Network Info to look up its route prefix. The bot then requests the graph from bgp.tools. If the lookup fails or a graph is missing, the bot searches bgp.tools for the target IPv4 address instead of guessing `/24` or `/23`.
+
+The bot retries timeouts and selected temporary errors once. It reports rate limits, missing paths and non-SVG responses such as login pages separately. All path graphs still come from bgp.tools.
 
 If the server's IPv4 egress is restricted while host IPv6 can reach bgp.tools, Linux Docker Compose users may add `network_mode: host` to the service and recreate it with `docker compose up -d`. This shares the host network namespace, so it is documented as an opt-in workaround rather than shipped as the default.
 

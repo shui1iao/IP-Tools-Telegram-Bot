@@ -16,6 +16,75 @@ bgp_fetch = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bgp_fetch)
 
 
+class RouteLookupTests(unittest.TestCase):
+    ripe = (b'{"status":"ok","data":{"prefix":"151.101.0.0/22"}}', 'application/json')
+    svg = (b'<svg xmlns="http://www.w3.org/2000/svg"/>', 'image/svg+xml')
+    missing = (b'<svg>Not_Visible in_DFZ</svg>', 'image/svg+xml')
+    search = (b'<tr><td><a href="/prefix/151.101.0.0/22">route</a></td><td>High</td></tr>'
+              b'<tr><td><a href="/prefix/151.101.1.0/24">route</a></td><td>Medium</td></tr>'
+              b'<p>151.101.0.0/16</p>', 'text/html')
+
+    def run_lookup(self, *responses):
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(output), \
+             mock.patch.object(bgp_fetch.time, 'sleep'), \
+             mock.patch.object(bgp_fetch, 'fetch', side_effect=responses) as fetch, \
+             mock.patch.object(bgp_fetch, 'svg_to_png', side_effect=lambda src, dst: dst.write_bytes(b'png')):
+            rc = bgp_fetch.fetch_bgp(ipaddress.IPv4Address('151.101.1.69'), outdir=Path(tmp))
+        return rc, output.getvalue(), [call.args[0] for call in fetch.call_args_list]
+
+    def test_direct_ripe_route_skips_search(self):
+        rc, out, urls = self.run_lookup(self.ripe, self.svg)
+        self.assertEqual(rc, 0)
+        self.assertIn('PREFIX=151.101.0.0/22', out)
+        self.assertEqual(urls, ['https://stat.ripe.net/data/network-info/data.json?resource=151.101.1.69',
+                                'https://bgp.tools/pathimg/rt-151.101.0.0_22'])
+
+    def test_invalid_or_unrelated_primary_uses_search(self):
+        for raw in (b'bad data', b'{"status":"ok","data":{"prefix":null}}',
+                    b'{"status":"ok","data":{"prefix":"8.8.8.0/24"}}'):
+            with self.subTest(raw=raw):
+                rc, out, urls = self.run_lookup((raw, 'application/json'), self.search, self.svg)
+                self.assertEqual(rc, 0)
+                self.assertIn('/search?q=', urls[1])
+                self.assertIn('PREFIX=151.101.0.0/22', out)
+
+    def test_missing_graph_tries_distinct_visible_prefix(self):
+        for missing in (self.missing, bgp_fetch.HTTPError('url', 404, 'missing', {}, None)):
+            with self.subTest(missing=missing):
+                rc, out, urls = self.run_lookup(self.ripe, missing, self.search, self.svg)
+                self.assertEqual(rc, 0)
+                self.assertEqual(len(urls), 4)
+                self.assertIn('PREFIX=151.101.1.0/24', out)
+
+    def test_placeholders_do_not_fall_through_to_registry_text(self):
+        rc, out, urls = self.run_lookup(self.ripe, self.missing, self.search, self.missing)
+        self.assertNotEqual(rc, 0)
+        self.assertIn('暂无可见', out)
+        self.assertEqual(len(urls), 4)
+
+    def test_timeout_then_search_failure_does_not_guess(self):
+        rc, out, urls = self.run_lookup(TimeoutError(), TimeoutError(), (b'', 'text/html'))
+        self.assertNotEqual(rc, 0)
+        self.assertIn('RIPEstat 请求超时', out)
+        self.assertEqual(urls[0], urls[1])
+        self.assertEqual(len(urls), 3)
+        self.assertNotIn('/pathimg/', ''.join(urls))
+
+    def test_transient_path_error_retries_once(self):
+        rc, _, urls = self.run_lookup(self.ripe, bgp_fetch.HTTPError('url', 503, 'busy', {}, None), self.svg)
+        self.assertEqual(rc, 0)
+        self.assertEqual(urls[1], urls[2])
+
+    def test_throttle_does_not_retry(self):
+        for code, headers in ((429, {}), (503, {'Retry-After': '60'})):
+            with self.subTest(code=code):
+                rc, out, urls = self.run_lookup(self.ripe, bgp_fetch.HTTPError('url', code, 'busy', headers, None))
+                self.assertNotEqual(rc, 0)
+                self.assertIn(f'HTTP {code}', out)
+                self.assertEqual(len(urls), 2)
+
+
 class BgpFetchTests(unittest.TestCase):
     def test_svg_document_accepts_svg_and_rejects_login_html(self):
         svg = b'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"></svg>'

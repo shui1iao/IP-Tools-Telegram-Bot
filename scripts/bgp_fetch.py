@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-import argparse, gzip, ipaddress, re, sys, time, socket, zlib
+import argparse, gzip, ipaddress, json, re, sys, time, socket, zlib
+from http.client import HTTPException
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.request import Request, urlopen
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from html.parser import HTMLParser
 
 OUTDIR = Path('/app/data/bgp')
 HEADERS = {
-    'User-Agent': 'IP-Tools-Telegram-Bot/0.1.10 (+https://github.com/shui1iao/IP-Tools-Telegram-Bot)',
+    'User-Agent': 'IP-Tools-Telegram-Bot/0.1.11 (+https://github.com/shui1iao/IP-Tools-Telegram-Bot)',
     'Accept': 'image/svg+xml,text/html;q=0.8,*/*;q=0.5',
     'Accept-Encoding': 'gzip, deflate',
     'Referer': 'https://bgp.tools/',
@@ -54,7 +55,7 @@ def resolve_target(s):
         raise SystemExit(f'ERROR: no IPv4 A record found for {host}')
     return ipaddress.IPv4Address(ips[0]), host
 
-def prefixes(ip):
+def dns_prefixes(ip):
     # Prefer real visible prefixes from bgp.tools search, sorted by highest visibility.
     # Tie-breaker: more-specific first, then bgp.tools row order. Blind /24 can be wrong.
     real = search_prefixes(ip)
@@ -67,12 +68,15 @@ def prefixes(ip):
     return res
 
 
-def search_prefixes(ip):
+def search_prefixes(ip, *, retry=False):
     url=f'https://bgp.tools/search?q={ip}'
-    try:
-        html,_=fetch(url)
-    except Exception:
-        return []
+    if retry:
+        html, _ = fetch_retry(url)
+    else:
+        try:
+            html,_=fetch(url)
+        except Exception:
+            return []
     rows=[]
     text=html.decode('utf-8','ignore')
     visibility_rank={'high': 3, 'medium': 2, 'low': 1}
@@ -116,8 +120,8 @@ def search_prefixes(ip):
     rows.sort(key=lambda x: (x[3], x[0].prefixlen, -x[4]), reverse=True)
     return [(net, visibility, asn) for net, visibility, asn, _rank, _idx in rows]
 
-def fetch(url, timeout=20):
-    req=Request(url, headers=HEADERS)
+def fetch(url, timeout=20, *, headers=HEADERS):
+    req=Request(url, headers=headers)
     with urlopen(req, timeout=timeout) as r:
         data = r.read()
         enc = (r.headers.get('content-encoding') or '').lower()
@@ -129,6 +133,76 @@ def fetch(url, timeout=20):
             except zlib.error:
                 data = zlib.decompress(data, -zlib.MAX_WBITS)
         return data, r.headers.get('content-type','')
+
+class BgpError(Exception):
+    pass
+
+
+def fetch_retry(url, *, headers=HEADERS):
+    # At most two attempts; don't keep hitting a throttled endpoint.
+    for attempt in range(2):
+        try:
+            return fetch(url, timeout=6, headers=headers)
+        except HTTPError as e:
+            e.close()
+            if e.code == 429:
+                raise BgpError('请求受到限流（HTTP 429）') from e
+            if e.code == 404:
+                raise BgpError('未找到资源（HTTP 404）') from e
+            if attempt or e.code not in (408, 500, 502, 503, 504) or e.headers.get('Retry-After'):
+                raise BgpError(f'返回 HTTP {e.code}') from e
+        except (OSError, HTTPException, zlib.error, EOFError) as e:
+            if attempt:
+                cause = getattr(e, 'reason', e)
+                raise BgpError('请求超时' if isinstance(cause, TimeoutError) else '网络请求失败') from e
+        time.sleep(0.6)
+
+
+def prefixes(ip):
+    selected = None
+    headers = {'User-Agent': HEADERS['User-Agent'], 'Accept': 'application/json'}
+    try:
+        raw, _ = fetch_retry(f'https://stat.ripe.net/data/network-info/data.json?resource={ip}', headers=headers)
+        result = json.loads(raw)
+        if result.get('status') != 'ok':
+            raise BgpError('查询未成功')
+        prefix = result['data']['prefix']
+        if prefix is None:
+            primary = '未查到已公告的路由前缀'
+        else:
+            if not isinstance(prefix, str) or '/' not in prefix:
+                raise ValueError('invalid prefix')
+            net = ipaddress.IPv4Network(prefix)
+            if ip not in net or not net.prefixlen:
+                raise ValueError('unrelated prefix')
+            selected = net
+    except BgpError as e:
+        primary = str(e)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        primary = '返回的前缀数据无效'
+
+    if selected is not None:
+        # Only resume the search after a placeholder or a missing graph.
+        yield selected
+    try:
+        rows = search_prefixes(ip, retry=True)
+    except BgpError as e:
+        if selected is not None:
+            return  # Keep the actual path error rather than blaming prefix discovery.
+        backup = str(e)
+    else:
+        visible = [net for net, vis, _ in rows if net.prefixlen and vis in ('high', 'medium', 'low')]
+        if selected is not None:
+            # Do not substitute a broader registry entry for a known route.
+            yield from [net for net in visible if net != selected][:2]
+            return
+        candidates = visible or [net for net, _, _ in rows if net.prefixlen]
+        if candidates:
+            yield from candidates[:3]
+            return
+        backup = '未找到匹配的前缀'
+    raise BgpError(f'无法确认 BGP 路由前缀：RIPEstat {primary}；bgp.tools {backup}。')
+
 
 def placeholder(svg: bytes):
     txt = svg[:20000].decode('utf-8', 'ignore')
@@ -242,23 +316,32 @@ def svg_to_png(svg_path: Path, png_path: Path):
 
 def fetch_bgp(ip, domain=None, outdir=OUTDIR):
     outdir.mkdir(parents=True, exist_ok=True)
-    tried=[]; ph=None
-    for net in prefixes(ip):
+    try:
+        return fetch_paths(ip, domain, outdir, prefixes(ip))
+    except BgpError as e:
+        print(f'NONE\nREASON={e}')
+        return 3
+
+
+def fetch_paths(ip, domain, outdir, networks):
+    failures = []
+    for net in networks:
         pfx=str(net)
         urlip=pfx.replace('/','_')
         url=f'https://bgp.tools/pathimg/rt-{urlip}'
-        tried.append(url)
         try:
-            data, ctype = fetch(url)
-        except HTTPError as e:
-            if e.code == 404: continue
-            continue
-        except URLError:
-            continue
+            data, ctype = fetch_retry(url)
+        except BgpError as e:
+            failures.append(f'{pfx} {e}')
+            if isinstance(e.__cause__, HTTPError) and e.__cause__.code == 404:
+                continue
+            break
         if placeholder(data):
-            ph=pfx; continue
-        if not svg_document(data, ctype):
+            failures.append(f'{pfx} 暂无可见的 BGP 路径')
             continue
+        if not svg_document(data, ctype):
+            failures.append(f'{pfx} 返回的不是 SVG 路径图')
+            break
         stamp=int(time.time())
         base=f'bgp-{str(net).replace("/","_")}-{stamp}'
         svg=outdir/(base+'.svg')
@@ -266,17 +349,17 @@ def fetch_bgp(ip, domain=None, outdir=OUTDIR):
         target_safe=re.sub(r'[^A-Za-z0-9_.-]+', '_', str(domain or ip)).strip('_') or 'target'
         latest=outdir/(f'latest-{target_safe}.png')
         svg.write_bytes(data)
-        svg_to_png(svg, png)
+        try:
+            svg_to_png(svg, png)
+        except RuntimeError:
+            print(f'NONE\nREASON=已取到 {pfx} 的 BGP 图，但转换 PNG 失败。')
+            return 3
         latest.write_bytes(png.read_bytes())
         try: svg.unlink()
         except Exception: pass
         print(f'OK\nTARGET={domain or ip}\nIP={ip}\nPREFIX={pfx}\nPNG={png}\nLATEST={latest}\nURL=https://bgp.tools/prefix/{pfx}')
         return 0
-    if ph:
-        print(f'PLACEHOLDER\nTARGET={domain or ip}\nIP={ip}\nPREFIX={ph}\nURL=https://bgp.tools/prefix/{ph}\nREASON=bgp.tools temporarily returned no path image; please retry once')
-        return 2
-    pfx=str(prefixes(ip)[0])
-    print(f'NONE\nTARGET={domain or ip}\nIP={ip}\nPREFIX={pfx}\nURL=https://bgp.tools/prefix/{pfx}\nREASON=no usable BGP path image found')
+    print('NONE\nREASON=bgp.tools 取图失败：' + '；'.join(failures) + '。')
     return 3
 
 def tld(domain):
@@ -284,7 +367,7 @@ def tld(domain):
     return '.'.join(parts[-2:]) if len(parts)>=2 else domain
 
 def fetch_dns(ip, domain=None):
-    for net in prefixes(ip):
+    for net in dns_prefixes(ip):
         pfx=str(net)
         url=f'https://bgp.tools/prefix/{pfx}#dns'
         try:
